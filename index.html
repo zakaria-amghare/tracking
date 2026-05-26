@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Progress Tracker</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div class="app">
+  <nav class="sidebar">
+    <div class="sidebar-logo">
+      <h1>Tracker</h1>
+      <p id="sidebar-date">loading...</p>
+    </div>
+    <div class="nav-section-label">Navigate</div>
+    <button class="nav-item active" onclick="showSection('all', this)">
+      <span class="nav-dot"></span> Overview
+    </button>
+    <button class="nav-item" onclick="showSection('multiday', this)">
+      <span class="nav-dot"></span> Projects
+      <span class="nav-badge" id="nav-count-multiday">0</span>
+    </button>
+    <button class="nav-item" onclick="showSection('onetime', this)">
+      <span class="nav-dot"></span> One-time tasks
+      <span class="nav-badge" id="nav-count-onetime">0</span>
+    </button>
+    <button class="nav-item" onclick="showSection('daily', this)">
+      <span class="nav-dot"></span> Daily habits
+      <span class="nav-badge" id="nav-count-daily">0</span>
+    </button>
+    <button class="nav-item" onclick="showSection('books', this)">
+      <span class="nav-dot"></span> Reading
+    </button>
+  </nav>
+
+  <main class="main">
+    <div id="app-content"></div>
+  </main>
+</div>
+
+<!-- ADD TASK MODAL -->
+<div class="modal-backdrop" id="modal-backdrop">
+  <div class="modal">
+    <h2 id="modal-title">Add Task</h2>
+    <div class="form-row">
+      <label>Task name</label>
+      <input type="text" id="modal-name" placeholder="Describe your task…" />
+    </div>
+    <div class="form-row" id="modal-type-row">
+      <label>Type</label>
+      <select id="modal-type">
+        <option value="multiday">Multi-day project</option>
+        <option value="onetime">One-time task</option>
+        <option value="daily">Daily habit</option>
+      </select>
+    </div>
+    <div class="form-row" id="modal-daily-update-row" style="display:none">
+      <div class="checkbox-row">
+        <input type="checkbox" id="modal-has-daily" />
+        <label for="modal-has-daily">Also requires a separate daily update entry</label>
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn-cancel" onclick="closeModal()">Cancel</button>
+      <button class="btn-save" onclick="saveTask()">Add Task</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+// ─── STATE ───────────────────────────────────────────────────────────────────
+let data = { tasks: [], books: [] };
+let currentSection = 'all';
+let showDone = false;
+let modalMode = 'task';
+
+const BOOK_COLORS = [
+  '#00ffa3','#00d4ff','#ff2d78','#ff6b00','#ffe600','#b44dff','#00ff6a','#ff9500'
+];
+
+// ─── API ─────────────────────────────────────────────────────────────────────
+async function fetchData() {
+  const r = await fetch('/api/data');
+  data = await r.json();
+}
+
+async function saveData() {
+  await fetch('/api/data', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data)
+  });
+}
+
+// ─── UTILS ───────────────────────────────────────────────────────────────────
+function today() { return new Date().toISOString().slice(0, 10); }
+
+function formatDate(d) {
+  return new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+function daysSince(iso) {
+  if (!iso) return 0;
+  return Math.floor((Date.now() - new Date(iso)) / 86400000);
+}
+
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2400);
+}
+
+function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+
+// ─── MIDNIGHT RESET ───────────────────────────────────────────────────────────
+// For daily tasks: if lastChecked is not today, it's automatically considered
+// unchecked for today. The historical record stays in the JSON.
+// For multiday tasks: dailyLogs array preserves all past dates; "checked today"
+// just means today's date is in the array.
+// This function also resets streaks if the user missed a day.
+function handleMidnightReset() {
+  const td = today();
+  let changed = false;
+  data.tasks.filter(t => t.type === 'daily').forEach(t => {
+    if (!t.lastChecked) return;
+    const diff = Math.floor((new Date(td) - new Date(t.lastChecked)) / 86400000);
+    if (diff > 1) {
+      // Missed at least one day — break streak but preserve lastChecked history
+      t.streak = 0;
+      changed = true;
+    }
+    // If diff === 1: yesterday's check — streak still valid, just not done today yet
+    // (the UI will show it as unchecked for today since lastChecked !== today)
+  });
+  if (changed) saveData();
+}
+
+function isDoneToday(task) { return task.lastChecked === today(); }
+function isCheckedToday(task) {
+  if (task.type === 'multiday') return task.dailyLogs && task.dailyLogs.includes(today());
+  return isDoneToday(task);
+}
+
+// ─── MANUAL RESET — resets today's checks only ───────────────────────────────
+function resetToday() {
+  if (!confirm('Reset all of today\'s checked states? Historical data will be preserved.')) return;
+  const td = today();
+  let changed = false;
+
+  data.tasks.forEach(t => {
+    // Daily: only clear if checked today
+    if (t.type === 'daily' && t.lastChecked === td) {
+      t.lastChecked = null;
+      if (t.streak > 0) t.streak--;
+      changed = true;
+    }
+    // Multiday: remove today from dailyLogs only
+    if (t.type === 'multiday' && t.dailyLogs && t.dailyLogs.includes(td)) {
+      t.dailyLogs = t.dailyLogs.filter(d => d !== td);
+      changed = true;
+    }
+  });
+
+  // Books: remove today's reading log entries
+  data.books.forEach(b => {
+    if (b.log && b.log.some(e => e.date === td)) {
+      b.log = b.log.filter(e => e.date !== td);
+      changed = true;
+    }
+  });
+
+  if (changed) {
+    saveData().then(() => { showToast('Today reset — start fresh!'); render(); });
+  } else {
+    showToast('Nothing to reset today.');
+  }
+}
+
+// ─── RENDER ──────────────────────────────────────────────────────────────────
+function render() {
+  updateNavCounts();
+  document.getElementById('sidebar-date').textContent =
+    new Date().toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+
+  // Schedule next midnight reset check
+  scheduleMidnightCheck();
+
+  let html = '';
+
+  // Page header with date + reset button
+  const sectionName = {
+    all: 'Overview', multiday: 'Projects',
+    onetime: 'One-time tasks', daily: 'Daily habits', books: 'Reading'
+  }[currentSection] || 'Overview';
+
+  html += `
+  <div class="page-header">
+    <div class="page-title-wrap">
+      <div class="eyebrow">Progress Tracker</div>
+      <h2>${sectionName}</h2>
+    </div>
+    <div class="header-actions">
+      <button class="reset-btn" onclick="resetToday()" title="Reset today's checked states">↺ Reset Today</button>
+    </div>
+  </div>`;
+
+  if (currentSection === 'all' || currentSection === 'multiday') {
+    const tasks = data.tasks.filter(t => t.type === 'multiday' && !t.completedAt);
+    html += renderSection('Projects in progress', tasks, renderMultiday, 'multiday');
+  }
+
+  if (currentSection === 'all' || currentSection === 'onetime') {
+    const tasks = data.tasks.filter(t => t.type === 'onetime' && !t.completedAt);
+    html += renderSection('One-time tasks', tasks, renderOnetime, 'onetime');
+  }
+
+  if (currentSection === 'all' || currentSection === 'daily') {
+    const tasks = data.tasks.filter(t => t.type === 'daily');
+    html += renderSection('Daily habits', tasks, renderDaily, 'daily');
+  }
+
+  if (currentSection === 'all' || currentSection === 'books') {
+    html += renderBooks();
+  }
+
+  // Completed archive
+  const doneTasks = data.tasks.filter(t => t.completedAt);
+  if (doneTasks.length > 0) {
+    html += `<hr class="divider">
+    <button class="done-toggle" onclick="toggleDone()">
+      ${showDone ? '▾' : '▸'} &nbsp; Completed archive (${doneTasks.length})
+    </button>`;
+    if (showDone) html += doneTasks.map(renderDoneTask).join('');
+  }
+
+  document.getElementById('app-content').innerHTML = html;
+
+  // Rebind book input enter keys
+  data.books.forEach(b => {
+    const inp = document.getElementById('log-pages-' + b.id);
+    if (inp) inp.addEventListener('keydown', e => { if (e.key === 'Enter') logPages(b.id); });
+  });
+}
+
+// ─── SECTION RENDERER ────────────────────────────────────────────────────────
+function renderSection(label, tasks, renderFn, type) {
+  const pending = tasks.filter(t => !t.completedAt);
+  return `
+  <div class="section">
+    <div class="section-header">
+      <div class="section-label">${label}</div>
+      <button class="add-btn" onclick="openModal('${type}')">+ Add</button>
+    </div>
+    ${pending.length === 0
+      ? `<div class="empty">No entries yet — add one above</div>`
+      : pending.map(renderFn).join('')}
+  </div>`;
+}
+
+// ─── CARD RENDERERS ──────────────────────────────────────────────────────────
+function renderMultiday(t) {
+  const days = t.startedAt ? daysSince(t.startedAt) + 1 : null;
+  const checkedToday = t.dailyLogs && t.dailyLogs.includes(today());
+  const logged = t.dailyLogs ? t.dailyLogs.length : 0;
+  return `
+  <div class="task-card" id="card-${t.id}">
+    <button class="check-circle ${checkedToday ? 'checked' : ''}" onclick="checkMultiday('${t.id}')" title="Log today"></button>
+    <div class="task-body">
+      <div class="task-title">${t.title}</div>
+      <div class="task-meta">
+        <span class="badge badge-amber">multi-day</span>
+        ${days ? `<span class="day-counter">day ${days}</span>` : '<span class="day-counter">not started</span>'}
+        ${checkedToday ? '<span class="badge badge-green">&#10003; logged today</span>' : ''}
+      </div>
+      ${t.startedAt ? `
+      <div class="prog-wrap">
+        <div class="prog-bar"><div class="prog-fill" style="width:${Math.min(logged * 8, 100)}%"></div></div>
+        <span class="prog-label">${logged}d logged</span>
+      </div>` : ''}
+    </div>
+    <div class="task-actions">
+      <button class="finish-btn" onclick="finishTask('${t.id}')">Mark done</button>
+      <button class="icon-btn danger" onclick="deleteTask('${t.id}')" title="Remove">&#x2715;</button>
+    </div>
+  </div>`;
+}
+
+function renderOnetime(t) {
+  return `
+  <div class="task-card" id="card-${t.id}">
+    <button class="check-circle" onclick="completeOnetime('${t.id}')" title="Complete"></button>
+    <div class="task-body">
+      <div class="task-title">${t.title}</div>
+      <div class="task-meta"><span class="badge badge-blue">one-time</span></div>
+    </div>
+    <div class="task-actions">
+      <button class="icon-btn danger" onclick="deleteTask('${t.id}')" title="Remove">&#x2715;</button>
+    </div>
+  </div>`;
+}
+
+function renderDaily(t) {
+  const done = isDoneToday(t);
+  return `
+  <div class="task-card ${done ? 'is-done' : ''}" id="card-${t.id}">
+    <button class="check-circle ${done ? 'checked' : ''}" onclick="checkDaily('${t.id}')" title="Check today"></button>
+    <div class="task-body">
+      <div class="task-title">${t.title}</div>
+      <div class="task-meta">
+        <span class="badge badge-green">daily</span>
+        ${t.streak > 0 ? `<span class="streak-badge">&#128293; ${t.streak}-day streak</span>` : ''}
+        ${done ? '<span class="badge badge-green">done today</span>' : ''}
+      </div>
+    </div>
+    <div class="task-actions">
+      <button class="icon-btn danger" onclick="deleteTask('${t.id}')" title="Remove">&#x2715;</button>
+    </div>
+  </div>`;
+}
+
+function renderDoneTask(t) {
+  return `
+  <div class="task-card is-done" style="margin-bottom:6px;">
+    <div class="check-circle checked"></div>
+    <div class="task-body">
+      <div class="task-title">${t.title}</div>
+      <div class="task-meta">
+        <span class="badge badge-green">completed</span>
+        <span class="day-counter">${formatDate(t.completedAt)}</span>
+      </div>
+    </div>
+    <div class="task-actions">
+      <button class="icon-btn danger" onclick="deleteTask('${t.id}')" title="Remove">&#x2715;</button>
+    </div>
+  </div>`;
+}
+
+// ─── BOOKS RENDERER ──────────────────────────────────────────────────────────
+function renderBooks() {
+  return `
+  <div class="section">
+    <div class="section-header">
+      <div class="section-label">Reading tracker — 20 pages / day</div>
+      <button class="add-btn" onclick="openAddBookModal()">+ Add category</button>
+    </div>
+    ${data.books.length === 0
+      ? `<div class="empty">No reading categories yet</div>`
+      : data.books.map((b, i) => {
+          const color = BOOK_COLORS[i % BOOK_COLORS.length];
+          const cur = b.current;
+          const pagesRead = b.log ? b.log.reduce((s, e) => s + e.pages, 0) : 0;
+          const pct = cur ? Math.min(Math.round(pagesRead / cur.totalPages * 100), 100) : 0;
+          const doneToday = b.log && b.log.some(e => e.date === today());
+          return `
+          <div class="book-card">
+            <div class="book-header" onclick="toggleBook('${b.id}')">
+              <div class="book-spine" style="background:${color}; box-shadow: 0 0 8px ${color}60;"></div>
+              <div class="book-info">
+                <div class="book-category">${b.category}</div>
+                ${cur
+                  ? `<div class="book-current">${cur.title} &mdash; p.${pagesRead}/${cur.totalPages}</div>`
+                  : `<div class="book-current" style="color:var(--text-2);font-size:11px;">No book started yet</div>`}
+                ${cur ? `
+                <div class="prog-wrap" style="margin-top:6px;">
+                  <div class="prog-bar">
+                    <div class="prog-fill" style="width:${pct}%; background:linear-gradient(90deg,${color}88,${color}); box-shadow:0 0 6px ${color}80;"></div>
+                  </div>
+                  <span class="prog-label">${pct}%</span>
+                </div>` : ''}
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;">
+                ${doneToday ? '<span class="badge badge-green">&#10003; today</span>' : ''}
+                <button class="icon-btn danger" onclick="event.stopPropagation();deleteBook('${b.id}')" title="Remove">&#x2715;</button>
+              </div>
+            </div>
+            <div class="book-body" id="book-body-${b.id}" style="display:none">
+              ${!cur ? `
+              <div class="book-setup">
+                <div class="input-group">
+                  <label>Book title</label>
+                  <input type="text" id="book-title-${b.id}" placeholder="Enter book title" />
+                </div>
+                <div class="input-group">
+                  <label>Total pages</label>
+                  <input type="number" id="book-pages-${b.id}" placeholder="288" min="1" />
+                </div>
+                <button class="small-btn primary" onclick="startBook('${b.id}')">Start reading</button>
+              </div>` : `
+              <div class="book-setup">
+                ${!doneToday ? `
+                <div class="input-group">
+                  <label>Pages read today</label>
+                  <input type="number" id="log-pages-${b.id}" value="20" min="1" max="${cur.totalPages - pagesRead}" />
+                </div>
+                <button class="small-btn primary" onclick="logPages('${b.id}')">Log pages</button>` :
+                `<span style="font-size:12px;color:var(--green);font-weight:600;">&#10003; Reading logged for today.</span>`}
+                ${pagesRead >= cur.totalPages ? `
+                <button class="small-btn" onclick="finishBook('${b.id}')">Finished this book</button>` : ''}
+              </div>`}
+            </div>
+          </div>`;
+        }).join('')}
+  </div>`;
+}
+
+// ─── TASK ACTIONS ─────────────────────────────────────────────────────────────
+function checkMultiday(id) {
+  const t = data.tasks.find(x => x.id === id);
+  if (!t) return;
+  if (!t.startedAt) t.startedAt = today();
+  if (!t.dailyLogs) t.dailyLogs = [];
+  const td = today();
+  if (t.dailyLogs.includes(td)) {
+    // Manual uncheck — remove today only, history preserved
+    t.dailyLogs = t.dailyLogs.filter(d => d !== td);
+    showToast('Unchecked for today');
+  } else {
+    t.dailyLogs.push(td);
+    showToast('Logged — keep it up!');
+  }
+  saveData().then(render);
+}
+
+function finishTask(id) {
+  const t = data.tasks.find(x => x.id === id);
+  if (!t) return;
+  if (!confirm(`Mark "${t.title}" as fully complete?`)) return;
+  t.completedAt = today();
+  saveData().then(() => { showToast('Task completed!'); render(); });
+}
+
+function completeOnetime(id) {
+  const t = data.tasks.find(x => x.id === id);
+  if (!t) return;
+  t.completedAt = today();
+  saveData().then(() => { showToast('Done!'); render(); });
+}
+
+function checkDaily(id) {
+  const t = data.tasks.find(x => x.id === id);
+  if (!t) return;
+  const td = today();
+  if (isDoneToday(t)) {
+    // Manual uncheck — preserve streak history but step back
+    t.lastChecked = null;
+    if (t.streak > 0) t.streak--;
+    showToast('Unchecked for today');
+  } else {
+    const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    if (t.lastChecked === yesterday) t.streak = (t.streak || 0) + 1;
+    else t.streak = 1;
+    t.lastChecked = td;
+    showToast(t.streak > 1 ? `${t.streak}-day streak! &#128293;` : 'Done for today!');
+  }
+  saveData().then(render);
+}
+
+function deleteTask(id) {
+  const t = data.tasks.find(x => x.id === id);
+  if (!t) return;
+  if (!confirm(`Remove "${t.title}" from your tracker?`)) return;
+  data.tasks = data.tasks.filter(x => x.id !== id);
+  saveData().then(() => { showToast('Task removed'); render(); });
+}
+
+function toggleDone() { showDone = !showDone; render(); }
+
+// ─── BOOK ACTIONS ─────────────────────────────────────────────────────────────
+function toggleBook(id) {
+  const body = document.getElementById('book-body-' + id);
+  if (body) body.style.display = body.style.display === 'none' ? 'block' : 'none';
+}
+
+function startBook(id) {
+  const b = data.books.find(x => x.id === id);
+  if (!b) return;
+  const title = document.getElementById('book-title-' + id).value.trim();
+  const pages = parseInt(document.getElementById('book-pages-' + id).value);
+  if (!title || !pages) { showToast('Enter title and page count'); return; }
+  b.current = { title, totalPages: pages, startedAt: today() };
+  if (!b.log) b.log = [];
+  saveData().then(() => { showToast('Started: ' + title); render(); });
+}
+
+function logPages(id) {
+  const b = data.books.find(x => x.id === id);
+  if (!b || !b.current) return;
+  const inp = document.getElementById('log-pages-' + id);
+  const pages = parseInt(inp ? inp.value : 20) || 20;
+  if (!b.log) b.log = [];
+  const td = today();
+  const existing = b.log.find(e => e.date === td);
+  if (existing) { existing.pages += pages; } else { b.log.push({ date: td, pages }); }
+  saveData().then(() => { showToast(`+${pages} pages logged!`); render(); });
+}
+
+function finishBook(id) {
+  const b = data.books.find(x => x.id === id);
+  if (!b) return;
+  if (!confirm(`Finished "${b.current.title}"? Progress clears for the next book.`)) return;
+  b.current = null;
+  b.log = [];
+  saveData().then(() => { showToast('Book finished! Great work.'); render(); });
+}
+
+function deleteBook(id) {
+  const b = data.books.find(x => x.id === id);
+  if (!b) return;
+  if (!confirm(`Remove "${b.category}" reading category?`)) return;
+  data.books = data.books.filter(x => x.id !== id);
+  saveData().then(() => { showToast('Category removed'); render(); });
+}
+
+// ─── MODAL ────────────────────────────────────────────────────────────────────
+function openModal(type) {
+  modalMode = 'task';
+  document.getElementById('modal-title').textContent = 'Add Task';
+  document.getElementById('modal-name').value = '';
+  document.getElementById('modal-type').value = type || 'multiday';
+  document.getElementById('modal-has-daily').checked = false;
+  document.getElementById('modal-type-row').style.display = 'flex';
+  updateModalType();
+  document.getElementById('modal-backdrop').classList.add('open');
+  setTimeout(() => document.getElementById('modal-name').focus(), 50);
+}
+
+function updateModalType() {
+  const type = document.getElementById('modal-type').value;
+  document.getElementById('modal-daily-update-row').style.display = type === 'multiday' ? 'block' : 'none';
+}
+
+function openAddBookModal() {
+  modalMode = 'book';
+  document.getElementById('modal-title').textContent = 'Add Reading Category';
+  document.getElementById('modal-name').value = '';
+  document.getElementById('modal-type-row').style.display = 'none';
+  document.getElementById('modal-daily-update-row').style.display = 'none';
+  document.getElementById('modal-backdrop').classList.add('open');
+  setTimeout(() => document.getElementById('modal-name').focus(), 50);
+}
+
+function closeModal() {
+  document.getElementById('modal-backdrop').classList.remove('open');
+  document.getElementById('modal-type-row').style.display = 'flex';
+}
+
+function saveTask() {
+  const name = document.getElementById('modal-name').value.trim();
+  if (!name) { showToast('Enter a name first'); return; }
+
+  if (modalMode === 'book') {
+    data.books.push({ id: 'book-' + uid(), category: name, current: null, log: [] });
+  } else {
+    const type = document.getElementById('modal-type').value;
+    const task = { id: uid(), title: name, type };
+    if (type === 'multiday') {
+      task.startedAt = null;
+      task.completedAt = null;
+      task.dailyLogs = [];
+      task.hasDailyUpdate = document.getElementById('modal-has-daily').checked;
+    } else if (type === 'onetime') {
+      task.completedAt = null;
+    } else if (type === 'daily') {
+      task.streak = 0;
+      task.lastChecked = null;
+    }
+    data.tasks.push(task);
+  }
+
+  saveData().then(() => { showToast('Added!'); closeModal(); render(); });
+}
+
+// ─── NAV ─────────────────────────────────────────────────────────────────────
+function showSection(section, btn) {
+  currentSection = section;
+  document.querySelectorAll('.nav-item').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  render();
+}
+
+function updateNavCounts() {
+  const c = { multiday: 0, onetime: 0, daily: 0 };
+  data.tasks.forEach(t => {
+    if (t.type === 'multiday' && !t.completedAt) c.multiday++;
+    else if (t.type === 'onetime' && !t.completedAt) c.onetime++;
+    else if (t.type === 'daily') c.daily++;
+  });
+  Object.entries(c).forEach(([k, v]) => {
+    const el = document.getElementById('nav-count-' + k);
+    if (el) el.textContent = v;
+  });
+}
+
+// ─── AUTO MIDNIGHT RESET ──────────────────────────────────────────────────────
+// Schedules a check that fires at the next midnight to refresh the UI
+// so overnight checkmarks auto-clear when the day rolls over.
+let midnightTimer = null;
+function scheduleMidnightCheck() {
+  if (midnightTimer) return; // Already scheduled
+  const now = new Date();
+  const nextMidnight = new Date(now);
+  nextMidnight.setHours(24, 0, 0, 0);
+  const msUntilMidnight = nextMidnight - now;
+  midnightTimer = setTimeout(() => {
+    midnightTimer = null;
+    handleMidnightReset();
+    render(); // Re-render with fresh day state
+    showToast('New day started — checkboxes reset!');
+  }, msUntilMidnight);
+}
+
+// ─── INIT ─────────────────────────────────────────────────────────────────────
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('modal-type').addEventListener('change', updateModalType);
+
+  document.getElementById('modal-backdrop').addEventListener('click', e => {
+    if (e.target === document.getElementById('modal-backdrop')) closeModal();
+  });
+
+  document.getElementById('modal-name').addEventListener('keydown', e => {
+    if (e.key === 'Enter') saveTask();
+  });
+});
+
+fetchData()
+  .then(() => {
+    handleMidnightReset();
+    render();
+  })
+  .catch(() => {
+    document.getElementById('app-content').innerHTML = `
+    <div style="padding:60px 40px; text-align:center;">
+      <div style="font-family:var(--font-display);font-size:30px;color:var(--blue);font-family:var(--font-display);margin-bottom:12px;">Connection Error</div>
+      <p style="font-family:var(--font-mono);font-size:12px;color:var(--text-3);letter-spacing:0.06em;">
+        Run <code style="color:var(--green);background:var(--green-pale);padding:2px 8px;border-radius:4px;">node server.js</code> in your terminal, then refresh.
+      </p>
+    </div>`;
+  });
+</script>
+</body>
+</html>

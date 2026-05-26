@@ -1,0 +1,146 @@
+{
+  "tasks": [
+    {
+      "id": "fni-pdfs",
+      "title": "Finish PDFs of FNI",
+      "type": "multiday",
+      "startedAt": "2026-05-21",
+      "completedAt": null,
+      "dailyLogs": []
+    },
+    {
+      "id": "telegram-course",
+      "title": "Finish Telegram course",
+      "type": "multiday",
+      "startedAt": "2026-05-21",
+      "completedAt": null,
+      "dailyLogs": []
+    },
+    {
+      "id": "fix-github",
+      "title": "Fix my GitHub",
+      "type": "multiday",
+      "startedAt": null,
+      "completedAt": null,
+      "dailyLogs": []
+    },
+    {
+      "id": "vulnerabilities-project",
+      "title": "Vulnerabilities Project",
+      "type": "multiday",
+      "startedAt": null,
+      "completedAt": null,
+      "dailyLogs": [],
+      "hasDailyUpdate": true
+    },
+    {
+      "id": "army-legal",
+      "title": "Fix army legal situation",
+      "type": "multiday",
+      "startedAt": null,
+      "completedAt": null,
+      "dailyLogs": []
+    },
+    {
+      "id": "internship-france",
+      "title": "Look up remote internship in France",
+      "type": "onetime",
+      "completedAt": null
+    },
+    {
+      "id": "internship-algeria",
+      "title": "Look up internships in Algeria (on-site)",
+      "type": "onetime",
+      "completedAt": null
+    },
+    {
+      "id": "cybersec-certs",
+      "title": "Acquire cyber security certificates",
+      "type": "onetime",
+      "completedAt": null
+    },
+    {
+      "id": "trading-project",
+      "title": "Trading project",
+      "type": "onetime",
+      "completedAt": null
+    },
+    {
+      "id": "how-to-france",
+      "title": "Look up how to go to France",
+      "type": "onetime",
+      "completedAt": null
+    },
+    {
+      "id": "linkedin-daily",
+      "title": "LinkedIn update",
+      "type": "daily",
+      "streak": 0,
+      "lastChecked": null
+    },
+    {
+      "id": "health-daily",
+      "title": "Health — eat well + exercise",
+      "type": "daily",
+      "streak": 0,
+      "lastChecked": null
+    },
+    {
+      "id": "vulnerabilities-daily",
+      "title": "Vulnerabilities Project — daily update",
+      "type": "daily",
+      "streak": 0,
+      "lastChecked": null
+    }
+  ],
+  "books": [
+    {
+      "id": "book-communication",
+      "category": "Communication",
+      "current": null,
+      "log": []
+    },
+    {
+      "id": "book-management",
+      "category": "Management",
+      "current": null,
+      "log": []
+    },
+    {
+      "id": "book-financial",
+      "category": "Financial skills",
+      "current": null,
+      "log": []
+    },
+    {
+      "id": "book-money",
+      "category": "Money",
+      "current": null,
+      "log": []
+    },
+    {
+      "id": "book-monitoring",
+      "category": "Monitoring teams",
+      "current": null,
+      "log": []
+    },
+    {
+      "id": "book-motivating",
+      "category": "Motivating others",
+      "current": null,
+      "log": []
+    },
+    {
+      "id": "book-negotiation",
+      "category": "Negotiation",
+      "current": null,
+      "log": []
+    },
+    {
+      "id": "book-trading",
+      "category": "Trading",
+      "current": null,
+      "log": []
+    }
+  ]
+}
